@@ -110,6 +110,24 @@ export const CartProvider = ({ children }) => {
     setAppliedPromo(null);
   };
 
+  const replaceCartWithRazorpayTestItem = () => {
+    setCartItems([{
+      itemKey: 'razorpay-test-item_1 pc',
+      sweetId: 'razorpay-test-item',
+      slug: 'razorpay-test-item',
+      name: 'Razorpay Payment Test Item (₹1)',
+      category: 'Payment Test',
+      image: 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=600&auto=format&fit=crop&q=80',
+      shopLocation: 'Online Test Checkout',
+      weight: '1 pc',
+      unitPrice: 1,
+      quantity: 1,
+      itemTotal: 1
+    }]);
+    setAppliedPromo(null);
+    showToast('Cart replaced with the ₹1 Razorpay payment test item.', 'info');
+  };
+
   const applyPromo = (code) => {
     const clean = code.trim().toUpperCase();
     if (clean === 'SWEET10' || clean === 'ROYAL10') {
@@ -134,7 +152,8 @@ export const CartProvider = ({ children }) => {
   // Calculations
   const cartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
   const subtotal = cartItems.reduce((acc, item) => acc + item.itemTotal, 0);
-  const deliveryFee = subtotal === 0 || subtotal >= 500 ? 0 : 40;
+  const isRazorpayTestCart = cartItems.some(item => item.sweetId === 'razorpay-test-item');
+  const deliveryFee = isRazorpayTestCart || subtotal === 0 || subtotal >= 500 ? 0 : 40;
   const discount = appliedPromo ? Math.round((subtotal * appliedPromo.discountPercent) / 100) : 0;
   const totalAmount = Math.max(0, subtotal - discount + deliveryFee);
 
@@ -156,6 +175,7 @@ export const CartProvider = ({ children }) => {
         updateQuantity,
         removeFromCart,
         clearCart,
+        replaceCartWithRazorpayTestItem,
         isCartOpen,
         setIsCartOpen,
         toast,

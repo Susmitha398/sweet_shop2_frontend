@@ -9,7 +9,7 @@ import API_BASE from '../config/api';
 
 export default function CheckoutPage() {
   const navigate = useNavigate();
-  const { cartItems, subtotal, deliveryFee, discount, totalAmount, clearCart, showToast } = useCart();
+  const { cartItems, subtotal, deliveryFee, discount, totalAmount, appliedPromo, clearCart, removeFromCart, replaceCartWithRazorpayTestItem, showToast } = useCart();
   const { user, isAuthenticated } = useAuth();
   const { currentLocation } = useLocation();
 
@@ -23,7 +23,7 @@ export default function CheckoutPage() {
     notes: ''
   });
 
-  const [paymentMethod, setPaymentMethod] = useState('cod');
+  const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -87,6 +87,48 @@ export default function CheckoutPage() {
     };
 
     try {
+      if (paymentMethod === 'razorpay') {
+        const res = await fetch(`${API_BASE}/payments/razorpay/order`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer, items: cartItems, promoCode: appliedPromo?.code })
+        });
+        const created = await res.json();
+        if (!res.ok || !created.success) throw new Error(created.message || 'Unable to start secure payment.');
+        const loaded = await new Promise(resolve => {
+          if (window.Razorpay) return resolve(true);
+          const script = document.createElement('script');
+          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          script.onload = () => resolve(true);
+          script.onerror = () => resolve(false);
+          document.body.appendChild(script);
+        });
+        if (!loaded) throw new Error('Could not load Razorpay checkout. Please try again.');
+        const checkout = new window.Razorpay({
+          key: created.data.keyId, amount: created.data.amount, currency: created.data.currency,
+          name: 'Royal Mithai Mahal', description: `Order ${created.data.orderId}`,
+          order_id: created.data.razorpayOrderId,
+          prefill: { name: customer.name, email: customer.email, contact: customer.phone },
+          theme: { color: '#8B0000' },
+          handler: async response => {
+            setSubmitting(true);
+            try {
+              const verifyRes = await fetch(`${API_BASE}/payments/razorpay/verify`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ orderId: created.data.orderId, ...response })
+              });
+              const verified = await verifyRes.json();
+              if (!verifyRes.ok || !verified.success) throw new Error(verified.message || 'Payment verification failed.');
+              clearCart();
+              showToast('Payment successful! Your order is confirmed.');
+              navigate(`/order-success/${verified.data.orderId}`, { state: { order: verified.data } });
+            } catch (err) { setErrorMsg(err.message); }
+            finally { setSubmitting(false); }
+          },
+          modal: { ondismiss: () => setSubmitting(false) }
+        });
+        checkout.open();
+        return;
+      }
       const res = await fetch(`${API_BASE}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -102,7 +144,12 @@ export default function CheckoutPage() {
       } else {
         setErrorMsg(data.message || 'Failed to place order.');
       }
-    } catch {
+    } catch (err) {
+      if (paymentMethod === 'razorpay') {
+        setSubmitting(false);
+        setErrorMsg(err.message || 'Unable to start secure payment.');
+        return;
+      }
       // Offline fallback order generation
       setSubmitting(false);
       const offlineOrderId = 'ROYAL-' + Math.floor(100000 + Math.random() * 900000);
@@ -274,52 +321,12 @@ export default function CheckoutPage() {
                 </div>
               </label>
 
-              {/* UPI */}
-              <label className={`payment-card-option ${paymentMethod === 'upi' ? 'active' : ''}`}>
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="upi"
-                  checked={paymentMethod === 'upi'}
-                  onChange={() => setPaymentMethod('upi')}
-                  className="payment-radio"
-                />
+              {/* Razorpay */}
+              <label className={`payment-card-option ${paymentMethod === 'razorpay' ? 'active' : ''}`}>
+                <input type="radio" name="paymentMethod" value="razorpay" checked={paymentMethod === 'razorpay'} onChange={() => setPaymentMethod('razorpay')} className="payment-radio" />
                 <div className="payment-option-details">
-                  <span className="payment-option-name">📱 UPI / QR Code (GPay, PhonePe, Paytm)</span>
-                  <span className="payment-option-sub">Demo checkout only. Payment is not collected or verified online.</span>
-                </div>
-              </label>
-
-              {paymentMethod === 'upi' && (
-                <div className="upi-qr-preview-box">
-                  <div style={{ fontWeight: '700', color: 'var(--primary)', marginBottom: '8px' }}>
-                    Scan & Pay ₹{totalAmount} with Any UPI App
-                  </div>
-                  <div style={{ display: 'inline-block', background: '#FFFFFF', padding: '12px', border: '1px solid #EADFD3', borderRadius: '8px' }}>
-                    <div style={{ fontSize: '4.5rem', lineHeight: 1 }}>🏁</div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: '700', color: '#6B5E55', marginTop: '6px' }}>
-                      UPI ID: royalmithai@okhdfcbank
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '0.75rem', color: '#2E7D32', marginTop: '8px', fontWeight: '600' }}>
-                    Demo preview only. No payment is collected or verified.
-                  </div>
-                </div>
-              )}
-
-              {/* Credit / Debit Card */}
-              <label className={`payment-card-option ${paymentMethod === 'card' ? 'active' : ''}`}>
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  value="card"
-                  checked={paymentMethod === 'card'}
-                  onChange={() => setPaymentMethod('card')}
-                  className="payment-radio"
-                />
-                <div className="payment-option-details">
-                  <span className="payment-option-name">💳 Credit / Debit Card</span>
-                  <span className="payment-option-sub">Demo checkout only. Card details are not collected and no charge is made.</span>
+                  <span className="payment-option-name">Secure Online Payment (Razorpay)</span>
+                  <span className="payment-option-sub">Pay by UPI, card, net banking or wallet through Razorpay.</span>
                 </div>
               </label>
             </div>
@@ -332,6 +339,17 @@ export default function CheckoutPage() {
             <span>🛒</span> Order Review ({cartItems.length} items)
           </h2>
 
+          <button
+            type="button"
+            onClick={() => {
+              replaceCartWithRazorpayTestItem();
+              setPaymentMethod('razorpay');
+            }}
+            style={{ width: '100%', marginBottom: '14px', padding: '10px 12px', border: '1px dashed var(--primary)', borderRadius: '8px', color: 'var(--primary)', fontWeight: '700', cursor: 'pointer' }}
+          >
+            Replace cart with ₹1 Razorpay payment test item (no delivery)
+          </button>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '300px', overflowY: 'auto', marginBottom: '18px' }}>
             {cartItems.map((item) => (
               <div key={item.itemKey} style={{ display: 'flex', gap: '10px', alignItems: 'center', fontSize: '0.88rem' }}>
@@ -343,6 +361,9 @@ export default function CheckoutPage() {
                   </div>
                 </div>
                 <div style={{ fontWeight: '800' }}>₹{item.itemTotal}</div>
+                <button type="button" onClick={() => removeFromCart(item.itemKey)} aria-label={`Remove ${item.name} from order`} style={{ border: 0, background: 'transparent', color: '#C62828', fontWeight: '700', cursor: 'pointer', padding: '6px' }}>
+                  Remove
+                </button>
               </div>
             ))}
           </div>
@@ -373,7 +394,7 @@ export default function CheckoutPage() {
             className="btn-place-order"
             disabled={submitting}
           >
-            {submitting ? 'Confirming Order...' : `Confirm & Place Order (₹${totalAmount})`}
+            {submitting ? 'Processing...' : `${paymentMethod === 'razorpay' ? 'Pay Securely' : 'Confirm & Place Order'} (₹${totalAmount})`}
           </button>
 
           <div style={{ fontSize: '0.75rem', color: '#7A6E65', textAlign: 'center', marginTop: '12px' }}>
